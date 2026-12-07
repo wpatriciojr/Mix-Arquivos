@@ -1,41 +1,68 @@
-# Publicar o Escala5x2 na Cloudflare
+# Publicar o Escala5x2 no VPS (padrão do guia +Mix PDV, seção 4.7 "site só estático")
 
-O aplicativo é um único arquivo estático (`index.html`). As métricas anônimas usam uma Worker à parte (`metricas-worker/`).
+O Escala5x2 é **um único arquivo** (`index.html`): não precisa de serviço systemd, banco, porta nem `npm`.
+É o caso mais seguro do guia — não toca no PDV (porta 3000) nem nos blocos existentes do Caddy.
 
-## 1) Publicar a página em `masmix.pdv.tech/escala-5x2`
+> Domínio: o guia lista `maismixpdv.tech`. Abaixo uso `escala.maismixpdv.tech`; troque se preferir outro endereço.
+> Por que subdomínio e não `/escala-5x2`: no domínio principal o Caddy redireciona qualquer caminho fora de `@loja` para o painel; adicionar um caminho exigiria editar o bloco do PDV. Subdomínio = só **acrescentar** um bloco.
 
-**Opção A — o site masmix.pdv.tech já está num repositório/Pages:** copie `index.html` para a pasta `escala-5x2/` do projeto desse site, faça o deploy normal. A URL fica `https://masmix.pdv.tech/escala-5x2/`.
+## 1) DNS (painel da Hostinger)
+Registro **A**: nome `escala`, valor `187.41.127.245`. Aguarde propagar.
 
-**Opção B — projeto Pages separado (mais simples de isolar):**
+## 2) Enviar o arquivo (PowerShell no PC, na pasta do repositório)
+```powershell
+ssh -i C:\Users\Nitro\.ssh\mixpdv_hostinger root@187.41.127.245 "mkdir -p /var/www/escala /var/log/caddy && chown caddy:caddy /var/log/caddy"
+scp -i C:\Users\Nitro\.ssh\mixpdv_hostinger escala-5x2\index.html root@187.41.127.245:/var/www/escala/index.html
+```
+Para atualizar depois, repita só o `scp`.
+
+## 3) Caddy (dentro do servidor)
+Guarde cópia e **acrescente** no fim do `/etc/caddy/Caddyfile`, sem mexer nos blocos do +Mix PDV:
 ```bash
-npx wrangler pages deploy ./escala-5x2 --project-name escala5x2
+cp /etc/caddy/Caddyfile /etc/caddy/Caddyfile.antes-escala
 ```
-No painel: Workers & Pages → escala5x2 → Custom domains → adicione um subdomínio (ex.: `escala.masmix.pdv.tech`).
-(Para servir sob o caminho `/escala-5x2` num site que NÃO está em Pages, use uma Worker Route que encaminhe esse caminho ao projeto.)
-
-## 2) Métricas anônimas (opcional, recomendado)
+```
+escala.maismixpdv.tech {
+	encode zstd gzip
+	root * /var/www/escala
+	header X-Content-Type-Options nosniff
+	header Strict-Transport-Security "max-age=31536000"
+	@m path /m
+	handle @m {
+		respond 204
+	}
+	log {
+		output file /var/log/caddy/escala.log {
+			roll_size 10MiB
+			roll_keep 5
+		}
+	}
+	file_server
+}
+```
+Valide **antes** de recarregar (se der erro, restaure a cópia):
 ```bash
-cd escala-5x2/metricas-worker
-npx wrangler kv namespace create STATS        # copie o id gerado para wrangler.toml
-npx wrangler secret put STATS_TOKEN           # escolha uma senha longa
-npx wrangler deploy
+caddy validate --config /etc/caddy/Caddyfile && systemctl reload caddy
+curl -I https://escala.maismixpdv.tech
 ```
-Anote a URL da Worker (ex.: `https://escala5x2-metricas.SEU-USUARIO.workers.dev`).
-Em `wrangler.toml`, confira `ALLOWED_ORIGIN` (domínio onde a página está publicada).
 
-Depois, em `index.html`, preencha:
-```js
-const CONFIG={contactUrl:'https://wa.me/5593991527318',analyticsUrl:'https://escala5x2-metricas.SEU-USUARIO.workers.dev/collect'};
-```
-e publique a página de novo. O aviso de consentimento passa a aparecer.
-
-## 3) Ver os números
+## 4) Métricas anônimas (sem serviço extra)
+Com o consentimento do visitante, a página chama `GET /m?e=<evento>&id=<id aleatório>`. O Caddy responde 204 e grava a linha no log; as contagens saem do log:
 ```bash
-curl -H "Authorization: Bearer SEU_TOKEN" "https://escala5x2-metricas.SEU-USUARIO.workers.dev/stats?days=14"
+# eventos por dia
+jq -r 'select(.request.uri|startswith("/m?")) | [(.ts|floor|strftime("%Y-%m-%d")), (.request.uri|capture("e=(?<e>[a-z_]+)").e)] | @tsv' /var/log/caddy/escala.log | sort | uniq -c
+# visitantes únicos por dia
+jq -r 'select(.request.uri|startswith("/m?")) | [(.ts|floor|strftime("%Y-%m-%d")), (.request.uri|capture("id=(?<i>[a-z0-9]+)").i)] | @tsv' /var/log/caddy/escala.log | sort -u | cut -f1 | uniq -c
 ```
-Retorna, por dia: aberturas, escalas geradas, CSVs baixados, cliques em "Quero testar" e visitantes únicos.
+(`apt install jq` se faltar.) O log guarda os últimos ~50 MB (5 arquivos de 10 MB).
+**Retenção:** o mesmo `id` gerando escala em dias de meses diferentes = cliente que voltou.
+Não é enviado nome de empresa nem de funcionário. Os endereços IP aparecem no log de acesso do Caddy, como em qualquer site — cite isso na política de privacidade.
+Para desligar as métricas: em `index.html`, `CONFIG.analyticsUrl:''`.
 
-**Como ler:** visitantes que geram escala em mais de um mês (volta no mês seguinte) são o sinal de retenção que importa. As contagens são aproximadas.
+## 5) Contato
+`CONFIG.contactUrl` já aponta para o WhatsApp `https://wa.me/5593991527318`.
 
-## Privacidade
-Só é enviado `{evento, id aleatório, data}` e só após o visitante aceitar. Nenhum nome de empresa/funcionário sai do navegador.
+## 6) Cuidados (do guia)
+- Este servidor atende clientes pagantes: valide o Caddyfile antes de recarregar.
+- Não abra portas novas; não use a 3000.
+- Backups do PDV ficam no próprio servidor; os arquivos do Escala5x2 são versionados no Git (`Mix-Arquivos`).

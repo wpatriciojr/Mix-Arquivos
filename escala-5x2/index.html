@@ -159,14 +159,15 @@ const todayISO=()=>{const n=new Date();return n.getFullYear()+'-'+String(n.getMo
 
 /* ============================ configuração de lançamento ============================ */
 // contactUrl: link de contato (ex.: 'https://wa.me/55DDDNUMERO'). Vazio = copia a mensagem para a área de transferência.
-// analyticsUrl: endpoint (ex.: Cloudflare Worker) que recebe {evt, id, ts} por POST. Vazio = métricas só locais e sem aviso de consentimento.
-const CONFIG={contactUrl:'https://wa.me/5593991527318',analyticsUrl:''};
+// analyticsUrl: caminho do beacon (GET ?e=evento&id=anonimo), respondido pelo Caddy e contado a partir do log. Vazio = métricas só locais e sem aviso de consentimento.
+const CONFIG={contactUrl:'https://wa.me/5593991527318',analyticsUrl:'/m'};
 const LS={get:k=>{try{return localStorage.getItem(k);}catch(e){return null;}},set:(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}}};
 function track(evt){
   try{const s=JSON.parse(LS.get('escala5x2.stats')||'{}');s[evt]=(s[evt]||0)+1;LS.set('escala5x2.stats',JSON.stringify(s));}catch(e){}
   if(!CONFIG.analyticsUrl||LS.get('escala5x2.consent')!=='1')return;
   let id=LS.get('escala5x2.aid');if(!id){id=Math.random().toString(36).slice(2)+Date.now().toString(36);LS.set('escala5x2.aid',id);}
-  try{fetch(CONFIG.analyticsUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({evt,id,ts:Date.now()}),keepalive:true}).catch(()=>{});}catch(e){}
+  // beacon GET: o Caddy responde 204 e registra a linha no log de acesso (sem serviço extra)
+  try{fetch(CONFIG.analyticsUrl+'?e='+encodeURIComponent(evt)+'&id='+id,{method:'GET',keepalive:true,cache:'no-store'}).catch(()=>{});}catch(e){}
 }
 
 /* ============================ armazenamento ============================ */
