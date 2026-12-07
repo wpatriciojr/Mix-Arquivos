@@ -25,7 +25,7 @@ Em `wrangler.toml`, confira `ALLOWED_ORIGIN` (domínio onde a página está publ
 
 Depois, em `index.html`, preencha:
 ```js
-const CONFIG={contactUrl:'https://wa.me/55DDDNUMERO',analyticsUrl:'https://escala5x2-metricas.SEU-USUARIO.workers.dev/collect'};
+const CONFIG={contactUrl:'https://wa.me/5593991527318',analyticsUrl:'https://escala5x2-metricas.SEU-USUARIO.workers.dev/collect'};
 ```
 e publique a página de novo. O aviso de consentimento passa a aparecer.
 
