@@ -119,6 +119,13 @@ details summary{cursor:pointer;font-weight:700}
   <nav class="tabs" id="tabs"></nav>
 </header>
 <main id="view"></main>
+<footer class="noprint" style="max-width:1500px;margin:0 auto;padding:0 18px 28px;color:var(--muted);font-size:12px">
+  🔒 <b>Seus dados ficam apenas neste navegador</b> (nada é enviado a servidores). Se limpar os dados do navegador ou trocar de computador, eles somem — use <b>Backup (exportar)</b> com frequência. Ferramenta de apoio ao planejamento; não substitui assessoria jurídica/contábil nem a convenção coletiva da categoria.
+</footer>
+<div id="consent" class="noprint" hidden style="position:fixed;left:16px;right:16px;bottom:16px;max-width:520px;background:var(--card);border:1px solid var(--line);border-radius:14px;box-shadow:0 8px 28px rgba(0,0,0,.2);padding:14px;z-index:70;font-size:13px">
+  Podemos medir o uso de forma <b>anônima</b> (ex.: quantas escalas foram geradas) para melhorar o produto? Nenhum nome de empresa ou funcionário é enviado.
+  <div class="row" style="margin-top:10px"><button class="btn sm primary" data-act="consent" data-v="1">Pode medir</button><button class="btn sm" data-act="consent" data-v="0">Não, obrigado</button></div>
+</div>
 <div id="menu" hidden></div>
 <div id="modal" hidden></div>
 <div id="toast"></div>
@@ -148,6 +155,18 @@ const monthNow=()=>{const n=new Date();return n.getFullYear()+'-'+String(n.getMo
 const monthLabel=k=>{const[y,m]=k.split("-").map(Number);const s=new Date(Date.UTC(y,m-1,1)).toLocaleDateString("pt-BR",{month:"long",year:"numeric",timeZone:"UTC"}).replace(" de "," / ");return s[0].toUpperCase()+s.slice(1);};
 const monthShift=(k,n)=>{const[y,m]=k.split('-').map(Number);const d=new Date(Date.UTC(y,m-1+n,1));return d.getUTCFullYear()+'-'+String(d.getUTCMonth()+1).padStart(2,'0');};
 const todayISO=()=>{const n=new Date();return n.getFullYear()+'-'+String(n.getMonth()+1).padStart(2,'0')+'-'+String(n.getDate()).padStart(2,'0');};
+
+/* ============================ configuração de lançamento ============================ */
+// contactUrl: link de contato (ex.: 'https://wa.me/55DDDNUMERO'). Vazio = copia a mensagem para a área de transferência.
+// analyticsUrl: endpoint (ex.: Cloudflare Worker) que recebe {evt, id, ts} por POST. Vazio = métricas só locais e sem aviso de consentimento.
+const CONFIG={contactUrl:'',analyticsUrl:''};
+const LS={get:k=>{try{return localStorage.getItem(k);}catch(e){return null;}},set:(k,v)=>{try{localStorage.setItem(k,v);}catch(e){}}};
+function track(evt){
+  try{const s=JSON.parse(LS.get('escala5x2.stats')||'{}');s[evt]=(s[evt]||0)+1;LS.set('escala5x2.stats',JSON.stringify(s));}catch(e){}
+  if(!CONFIG.analyticsUrl||LS.get('escala5x2.consent')!=='1')return;
+  let id=LS.get('escala5x2.aid');if(!id){id=Math.random().toString(36).slice(2)+Date.now().toString(36);LS.set('escala5x2.aid',id);}
+  try{fetch(CONFIG.analyticsUrl,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({evt,id,ts:Date.now()}),keepalive:true}).catch(()=>{});}catch(e){}
+}
 
 /* ============================ armazenamento ============================ */
 const KEY='escala5x2.v1';
@@ -461,7 +480,7 @@ const chips=(name,vals,labels)=>`<div class="chips">${labels.map((l,i)=>`<label 
 /* ---------- cabeçalho ---------- */
 function renderHead(){
   $('#cosel').innerHTML=`<select data-sel="company" aria-label="Empresa">${Object.values(state.companies).map(c=>opt(c.id,c.nome,c.id===state.active)).join('')}</select><button class="btn sm" data-act="newco">+ Nova empresa</button>`;
-  $('#topact').innerHTML=`<button class="btn sm" data-act="backup">Backup (exportar)</button><label class="btn sm" style="cursor:pointer">Importar<input type="file" id="imp" accept="application/json" hidden></label>`;
+  $('#topact').innerHTML=`<button class="btn sm primary" data-act="contact">Quero testar com meu time</button><button class="btn sm" data-act="backup">Backup (exportar)</button><label class="btn sm" style="cursor:pointer">Importar<input type="file" id="imp" accept="application/json" hidden></label>`;
   const T=[['escala','Escala'],['func','Funcionários'],['turnos','Turnos'],['demanda','Demanda & Equipe'],['regras','Empresa & Regras'],['legal','Base legal']];
   $('#tabs').innerHTML=T.map(t=>`<button class="tab${ui.tab===t[0]?' on':''}" data-act="tab" data-t="${t[0]}">${t[1]}</button>`).join('');
 }
@@ -714,7 +733,7 @@ document.addEventListener('click',ev=>{
       if(!c.shifts.length||!c.employees.length){toast('Cadastre turnos e funcionários primeiro');break;}
       const key=ui.month,sc=getSched(c,key);const r=generate(c,key);
       Object.keys(r.cells).forEach(eid=>{sc.cells[eid]=r.cells[eid];});
-      sc.generatedAt=Date.now();save();render();
+      sc.generatedAt=Date.now();save();render();track('gerar_escala');
       const V=validate(c,key);toast(`Escala gerada · ${V.cnt.err} violações · cobertura ${V.covPct==null?'n/d':V.covPct+'%'}`);break;}
     case 'clearlocks':{const sc=getSched(c,ui.month);sc.locks={};save();render();toast('Ajustes manuais removidos — gere novamente');break;}
     case 'cell':{
@@ -734,7 +753,14 @@ document.addEventListener('click',ev=>{
       sc.cells[e]=sc.cells[e]||{};sc.locks=sc.locks||{};sc.locks[e]=sc.locks[e]||{};
       if(v==='auto'){delete sc.cells[e][d];delete sc.locks[e][d];}else{sc.cells[e][d]=v;sc.locks[e][d]=true;}
       save();render();break;}
-    case 'csv':{const t=csvText(c,ui.month);if(!t){toast('Gere a escala primeiro');break;}download(`escala-${c.nome.replace(/\W+/g,'-').toLowerCase()}-${ui.month}.csv`,'﻿'+t,'text/csv;charset=utf-8');break;}
+    case 'contact':modal('Quero testar com meu time',`<p class="sub">Conte um pouco sobre a sua empresa e entraremos em contato para liberar a versão completa (com login, histórico e link da escala para os funcionários).</p><div class="grid2"><label class="fld"><span>Seu nome</span><input type="text" name="nome" required></label><label class="fld"><span>Empresa</span><input type="text" name="empresa" required></label><label class="fld"><span>WhatsApp (com DDD)</span><input type="text" name="fone" required></label><label class="fld"><span>Nº de funcionários</span><input type="number" name="qtd" min="1" value="10"></label></div>`,fd=>{
+      const msg=`Olá! Quero testar o Escala5x2.\nNome: ${fd.get('nome')}\nEmpresa: ${fd.get('empresa')}\nWhatsApp: ${fd.get('fone')}\nFuncionários: ${fd.get('qtd')}`;
+      track('quero_testar');
+      if(CONFIG.contactUrl){try{window.open(CONFIG.contactUrl+(CONFIG.contactUrl.includes('wa.me')?'?text='+encodeURIComponent(msg):''),'_blank');}catch(e){}toast('Abrindo contato…');}
+      else{copy(msg);}
+    },'Enviar');break;
+    case 'consent':LS.set('escala5x2.consent',a.dataset.v);$('#consent').hidden=true;break;
+    case 'csv':{track('baixar_csv');const t=csvText(c,ui.month);if(!t){toast('Gere a escala primeiro');break;}download(`escala-${c.nome.replace(/\W+/g,'-').toLowerCase()}-${ui.month}.csv`,'﻿'+t,'text/csv;charset=utf-8');break;}
     case 'copycsv':{const t=csvText(c,ui.month);if(!t){toast('Gere a escala primeiro');break;}copy(t);break;}
     case 'print':try{window.print();}catch(e){toast('Impressão indisponível aqui — use Baixar CSV');}break;
     case 'empnew':if(!c.shifts.length){toast('Cadastre um turno primeiro');break;}empForm(c);break;
@@ -763,6 +789,8 @@ document.addEventListener('change',ev=>{
     const fr=new FileReader();fr.onload=()=>{try{const s=JSON.parse(fr.result);if(!s.companies)throw 0;state=s;if(!state.companies[state.active])state.active=Object.keys(state.companies)[0];save();render();toast('Backup importado');}catch(e){toast('Arquivo inválido');}};fr.readAsText(t.files[0]);
   }
 });
+if(CONFIG.analyticsUrl&&LS.get('escala5x2.consent')===null)$('#consent').hidden=false;
+track('abrir');
 document.addEventListener('keydown',e=>{if(e.key==='Escape'){closeModal();$('#menu').hidden=true;}});
 render();
 </script>
